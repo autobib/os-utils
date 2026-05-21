@@ -8,9 +8,7 @@
 //! may return before temporary-file editing is done.
 
 use std::{
-    env,
-    ffi::OsStr,
-    fs,
+    env, fs,
     io::{Error, ErrorKind, Result, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -53,10 +51,6 @@ static WAITING_HARDCODED_NAMES: &[&str] = &[
     "notepad.exe",
 ];
 
-fn get_full_editor_path<T: AsRef<OsStr>>(binary_name: T) -> which::Result<PathBuf> {
-    which(binary_name)
-}
-
 fn string_to_cmd(s: String) -> (PathBuf, Vec<String>) {
     match shell_words::split(&s) {
         Ok(mut v) if !v.is_empty() => (v.remove(0).into(), v),
@@ -72,7 +66,7 @@ fn string_to_cmd(s: String) -> (PathBuf, Vec<String>) {
 
 fn get_full_editor_cmd(s: String) -> Result<(PathBuf, Vec<String>)> {
     let (path, args) = string_to_cmd(s);
-    match get_full_editor_path(&path) {
+    match which(&path) {
         Ok(result) => Ok((result, args)),
         Err(_) if path.exists() => Ok((path, args)),
         Err(_) => Err(Error::from(ErrorKind::NotFound)),
