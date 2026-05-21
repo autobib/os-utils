@@ -1,0 +1,145 @@
+//! Vendored from `edit`.
+//!
+//! Source: <https://github.com/twilligon/edit>
+//! Commit: eac1be1ad2dbe1dcebb3b6b058fe0ca02470ee22
+//! License: CC0-1.0
+
+use std::{
+    env,
+    ffi::OsStr,
+    fs,
+    io::{Error, ErrorKind, Result, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+pub use tempfile::Builder;
+use which::which;
+
+static ENV_VARS: &[&str] = &["VISUAL", "EDITOR"];
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[rustfmt::skip]
+static HARDCODED_NAMES: &[&str] = &[
+    "sensible-editor", "nano", "pico", "vim", "nvim", "vi", "emacs",
+    "code", "atom", "subl", "gedit", "gvim",
+    "xdg-open", "gnome-open", "kde-open",
+];
+
+#[cfg(target_os = "macos")]
+#[rustfmt::skip]
+static HARDCODED_NAMES: &[&str] = &[
+    "nano", "pico", "vim", "nvim", "vi", "emacs",
+    "open -Wt",
+    "code -w", "atom -w", "subl -w", "gvim", "mate",
+    "open -a TextEdit",
+    "open -a TextMate",
+    "open",
+];
+
+#[cfg(target_os = "windows")]
+#[rustfmt::skip]
+static HARDCODED_NAMES: &[&str] = &[
+    "code.cmd -n -w", "atom.exe -w", "subl.exe -w",
+    "notepad.exe",
+    "cmd.exe /C start",
+];
+
+fn get_full_editor_path<T: AsRef<OsStr>>(binary_name: T) -> which::Result<PathBuf> {
+    which(binary_name)
+}
+
+fn string_to_cmd(s: String) -> (PathBuf, Vec<String>) {
+    let mut args = s.split_ascii_whitespace();
+    (
+        args.next().unwrap().into(),
+        args.map(String::from).collect(),
+    )
+}
+
+fn get_full_editor_cmd(s: String) -> Result<(PathBuf, Vec<String>)> {
+    let (path, args) = string_to_cmd(s);
+    match get_full_editor_path(&path) {
+        Ok(result) => Ok((result, args)),
+        Err(_) if path.exists() => Ok((path, args)),
+        Err(_) => Err(Error::from(ErrorKind::NotFound)),
+    }
+}
+
+fn get_editor_args() -> Result<(PathBuf, Vec<String>)> {
+    ENV_VARS
+        .iter()
+        .filter_map(env::var_os)
+        .filter(|v| !v.is_empty())
+        .filter_map(|v| v.into_string().ok())
+        .filter_map(|s| get_full_editor_cmd(s).ok())
+        .next()
+        .or_else(|| {
+            HARDCODED_NAMES
+                .iter()
+                .map(|s| s.to_string())
+                .filter_map(|s| get_full_editor_cmd(s).ok())
+                .next()
+        })
+        .ok_or_else(|| Error::from(ErrorKind::NotFound))
+}
+
+/// Open the contents of a string or buffer in the default editor using a
+/// temporary file created with a custom builder.
+///
+/// This function saves its input to a temporary file created using `builder`,
+/// then opens the default editor to it. It waits for the editor to return,
+/// re-reads the possibly changed temporary file, and then deletes it.
+pub fn edit_with_builder<S: AsRef<[u8]>>(text: S, builder: &Builder) -> Result<String> {
+    String::from_utf8(edit_bytes_with_builder(text, builder)?)
+        .map_err(|_| Error::from(ErrorKind::InvalidData))
+}
+
+fn edit_bytes_with_builder<B: AsRef<[u8]>>(buf: B, builder: &Builder) -> Result<Vec<u8>> {
+    let mut file = builder.tempfile()?;
+    file.write_all(buf.as_ref())?;
+
+    let path = file.into_temp_path();
+    edit_file(&path)?;
+
+    let edited = fs::read(&path)?;
+
+    path.close()?;
+    Ok(edited)
+}
+
+fn edit_file<P: AsRef<Path>>(file: P) -> Result<()> {
+    let (editor, args) = get_editor_args()?;
+    let status = Command::new(&editor)
+        .args(&args)
+        .arg(file.as_ref())
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .output()?
+        .status;
+
+    if status.success() {
+        Ok(())
+    } else {
+        let full_command = if args.is_empty() {
+            format!(
+                "{} {}",
+                editor.to_string_lossy(),
+                file.as_ref().to_string_lossy()
+            )
+        } else {
+            format!(
+                "{} {} {}",
+                editor.to_string_lossy(),
+                args.join(" "),
+                file.as_ref().to_string_lossy()
+            )
+        };
+
+        Err(Error::other(format!(
+            "editor '{}' exited with error: {}",
+            full_command, status
+        )))
+    }
+}
