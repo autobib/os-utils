@@ -31,7 +31,7 @@ static WAITING_HARDCODED_NAMES: &[&str] = &[
     "code -w", "atom -w", "subl -w", "gedit -w", "gvim",
 ];
 
-#[cfg(target_vendor = "apple")]
+#[cfg(target_os = "macos")]
 #[rustfmt::skip]
 static WAITING_HARDCODED_NAMES: &[&str] = &[
     // CLI editors

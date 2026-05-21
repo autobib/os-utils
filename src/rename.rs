@@ -8,10 +8,10 @@ use std::path::Path;
 ///
 /// # Platform-specific behaviour
 ///
-/// On Linux, this uses `renameat2` with `RENAME_NOREPLACE`. On Darwin (macOS,
-/// iOS, watchOS, tvOS), this uses the Apple no-replace rename operation. On
-/// Windows, this calls `MoveFileExW` with no flags. On all other platforms,
-/// this returns [`std::io::ErrorKind::Unsupported`] unconditionally.
+/// On Linux, this uses `renameat2` with `RENAME_NOREPLACE`. On macOS, this uses
+/// the Apple no-replace rename operation. On Windows, this calls `MoveFileExW`
+/// with no flags. On all other platforms, this returns
+/// [`std::io::ErrorKind::Unsupported`] unconditionally.
 ///
 /// # Errors
 ///
@@ -29,9 +29,9 @@ mod linux;
 #[cfg(target_os = "linux")]
 use linux as sys;
 
-#[cfg(target_vendor = "apple")]
+#[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_vendor = "apple")]
+#[cfg(target_os = "macos")]
 use macos as sys;
 
 #[cfg(target_os = "windows")]
@@ -39,7 +39,7 @@ mod windows;
 #[cfg(target_os = "windows")]
 use windows as sys;
 
-#[cfg(not(any(target_os = "linux", target_vendor = "apple", target_os = "windows")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod sys {
     use std::io::{Error, ErrorKind, Result};
     use std::path::Path;
