@@ -1,8 +1,11 @@
 //! Vendored from `edit`.
 //!
-//! Source: <https://github.com/twilligon/edit>
-//! Commit: eac1be1ad2dbe1dcebb3b6b058fe0ca02470ee22
+//! Source: <https://github.com/lgarron/edit-without-waiting>
+//! Commit: f0ce8b30e706c2f3617c99e825d1747b69f20314
 //! License: CC0-1.0
+//!
+//! This copy keeps only the waiting edit API and omits fallback launchers that
+//! may return before temporary-file editing is done.
 
 use std::{
     env,
@@ -18,31 +21,36 @@ use which::which;
 
 static ENV_VARS: &[&str] = &["VISUAL", "EDITOR"];
 
+// TODO: should we hardcode full paths as well in case $PATH is borked?
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 #[rustfmt::skip]
-static HARDCODED_NAMES: &[&str] = &[
+static WAITING_HARDCODED_NAMES: &[&str] = &[
+    // CLI editors
     "sensible-editor", "nano", "pico", "vim", "nvim", "vi", "emacs",
-    "code", "atom", "subl", "gedit", "gvim",
-    "xdg-open", "gnome-open", "kde-open",
+    // GUI editors
+    "code -w", "atom -w", "subl -w", "gedit -w", "gvim",
 ];
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 #[rustfmt::skip]
-static HARDCODED_NAMES: &[&str] = &[
+static WAITING_HARDCODED_NAMES: &[&str] = &[
+    // CLI editors
     "nano", "pico", "vim", "nvim", "vi", "emacs",
+    // open has a special flag to open in the default text editor
+    // (this really should come before the CLI editors, but in order
+    // not to break compatibility, we still prefer CLI over GUI)
     "open -Wt",
     "code -w", "atom -w", "subl -w", "gvim", "mate",
-    "open -a TextEdit",
-    "open -a TextMate",
-    "open",
 ];
 
 #[cfg(target_os = "windows")]
 #[rustfmt::skip]
-static HARDCODED_NAMES: &[&str] = &[
+static WAITING_HARDCODED_NAMES: &[&str] = &[
+    // GUI editors
     "code.cmd -n -w", "atom.exe -w", "subl.exe -w",
+    // notepad++ does not block for input
+    // Installed by default
     "notepad.exe",
-    "cmd.exe /C start",
 ];
 
 fn get_full_editor_path<T: AsRef<OsStr>>(binary_name: T) -> which::Result<PathBuf> {
@@ -50,11 +58,16 @@ fn get_full_editor_path<T: AsRef<OsStr>>(binary_name: T) -> which::Result<PathBu
 }
 
 fn string_to_cmd(s: String) -> (PathBuf, Vec<String>) {
-    let mut args = s.split_ascii_whitespace();
-    (
-        args.next().unwrap().into(),
-        args.map(String::from).collect(),
-    )
+    match shell_words::split(&s) {
+        Ok(mut v) if !v.is_empty() => (v.remove(0).into(), v),
+        _ => {
+            let mut args = s.split_ascii_whitespace();
+            (
+                args.next().unwrap().into(),
+                args.map(String::from).collect(),
+            )
+        }
+    }
 }
 
 fn get_full_editor_cmd(s: String) -> Result<(PathBuf, Vec<String>)> {
@@ -75,9 +88,10 @@ fn get_editor_args() -> Result<(PathBuf, Vec<String>)> {
         .filter_map(|s| get_full_editor_cmd(s).ok())
         .next()
         .or_else(|| {
-            HARDCODED_NAMES
+            WAITING_HARDCODED_NAMES
                 .iter()
-                .map(|s| s.to_string())
+                .copied()
+                .map(str::to_string)
                 .filter_map(|s| get_full_editor_cmd(s).ok())
                 .next()
         })
@@ -141,5 +155,33 @@ fn edit_file<P: AsRef<Path>>(file: P) -> Result<()> {
             "editor '{}' exited with error: {}",
             full_command, status
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_quoted_editor_commands() {
+        let (path, args) = string_to_cmd(
+            r#""/Applications/Foo Bar.app/bin/editor" --wait "set ft=gitcommit""#.to_string(),
+        );
+
+        assert_eq!(path, PathBuf::from("/Applications/Foo Bar.app/bin/editor"));
+        assert_eq!(args, ["--wait", "set ft=gitcommit"]);
+    }
+
+    #[test]
+    fn waiting_fallbacks_exclude_generic_file_openers() {
+        for name in WAITING_HARDCODED_NAMES {
+            assert_ne!(*name, "xdg-open");
+            assert_ne!(*name, "gnome-open");
+            assert_ne!(*name, "kde-open");
+            assert_ne!(*name, "open");
+            assert_ne!(*name, "open -a TextEdit");
+            assert_ne!(*name, "open -a TextMate");
+            assert_ne!(*name, "cmd.exe /C start");
+        }
     }
 }
